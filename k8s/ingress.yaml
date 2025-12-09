@@ -1,0 +1,136 @@
+# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+# Ingress Configuration for RAG Backend
+# 
+# Provides external HTTPS access to the backend service via AWS Load Balancer
+# Uses AWS ALB Ingress Controller for automatic ALB provisioning
+# 
+# Prerequisites:
+#   1. AWS Load Balancer Controller installed in EKS cluster
+#   2. ACM certificate for your domain
+#   3. Route53 hosted zone (optional, for DNS automation)
+# 
+# Installation:
+#   kubectl apply -f https://raw.githubusercontent.com/kubernetes-sigs/aws-load-balancer-controller/main/docs/install/iam_policy.json
+#   eksctl create iamserviceaccount \
+#     --cluster=<cluster-name> \
+#     --namespace=kube-system \
+#     --name=aws-load-balancer-controller \
+#     --attach-policy-arn=arn:aws:iam::<AWS_ACCOUNT_ID>:policy/AWSLoadBalancerControllerIAMPolicy \
+#     --approve
+#   helm install aws-load-balancer-controller eks/aws-load-balancer-controller \
+#     -n kube-system \
+#     --set clusterName=<cluster-name>
+# 
+# Usage:
+#   kubectl apply -f ingress.yaml
+#   kubectl get ingress rag-backend-ingress
+#   kubectl describe ingress rag-backend-ingress
+# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: rag-backend-ingress
+  labels:
+    app: rag-backend
+  annotations:
+    # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+    # AWS Load Balancer Controller Annotations
+    # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+    
+    # Use ALB (Application Load Balancer)
+    kubernetes.io/ingress.class: alb
+    
+    # ALB scheme (internet-facing or internal)
+    alb.ingress.kubernetes.io/scheme: internet-facing
+    
+    # Target type (ip or instance)
+    alb.ingress.kubernetes.io/target-type: ip
+    
+    # Health check settings
+    alb.ingress.kubernetes.io/healthcheck-path: /
+    alb.ingress.kubernetes.io/healthcheck-port: traffic-port
+    alb.ingress.kubernetes.io/healthcheck-protocol: HTTP
+    alb.ingress.kubernetes.io/healthcheck-interval-seconds: '30'
+    alb.ingress.kubernetes.io/healthcheck-timeout-seconds: '5'
+    alb.ingress.kubernetes.io/healthy-threshold-count: '2'
+    alb.ingress.kubernetes.io/unhealthy-threshold-count: '2'
+    
+    # TLS/SSL configuration
+    alb.ingress.kubernetes.io/listen-ports: '[{"HTTP": 80}, {"HTTPS": 443}]'
+    alb.ingress.kubernetes.io/ssl-redirect: '443'
+    
+    # ACM certificate ARN (replace with your certificate)
+    # Generate certificate in AWS Certificate Manager for your domain
+    alb.ingress.kubernetes.io/certificate-arn: arn:aws:acm:<AWS_REGION>:<AWS_ACCOUNT_ID>:certificate/<CERTIFICATE_ID>
+    
+    # Security groups (optional - ALB controller creates default)
+    # alb.ingress.kubernetes.io/security-groups: sg-xxxxxxxxx
+    
+    # Subnets (optional - ALB controller auto-discovers public subnets)
+    # alb.ingress.kubernetes.io/subnets: subnet-xxxxx, subnet-yyyyy
+    
+    # Tags for ALB
+    alb.ingress.kubernetes.io/tags: Environment=production,Application=rag-backend
+    
+    # WAF ACL (optional - for additional security)
+    # alb.ingress.kubernetes.io/wafv2-acl-arn: arn:aws:wafv2:<AWS_REGION>:<AWS_ACCOUNT_ID>:regional/webacl/<WAF_NAME>/<WAF_ID>
+    
+    # Connection settings
+    alb.ingress.kubernetes.io/load-balancer-attributes: idle_timeout.timeout_seconds=60
+    
+    # Target group attributes
+    alb.ingress.kubernetes.io/target-group-attributes: stickiness.enabled=true,stickiness.lb_cookie.duration_seconds=86400
+
+spec:
+  # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  # Ingress Rules
+  # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  rules:
+  # Replace with your domain name
+  - host: rag-api.example.com
+    http:
+      paths:
+      - path: /
+        pathType: Prefix
+        backend:
+          service:
+            name: rag-backend-service
+            port:
+              number: 8000
+  
+  # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  # TLS Configuration
+  # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  tls:
+  - hosts:
+    - rag-api.example.com
+    # Note: Certificate is managed by ACM (specified in annotations above)
+    # This section is required for HTTPS, but secretName is not needed for ALB
+
+---
+# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+# Alternative: Internal Ingress (for private API access only)
+# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+# apiVersion: networking.k8s.io/v1
+# kind: Ingress
+# metadata:
+#   name: rag-backend-ingress-internal
+#   labels:
+#     app: rag-backend
+#   annotations:
+#     kubernetes.io/ingress.class: alb
+#     alb.ingress.kubernetes.io/scheme: internal  # Internal ALB
+#     alb.ingress.kubernetes.io/target-type: ip
+#     alb.ingress.kubernetes.io/healthcheck-path: /
+# spec:
+#   rules:
+#   - host: rag-api-internal.example.com
+#     http:
+#       paths:
+#       - path: /
+#         pathType: Prefix
+#         backend:
+#           service:
+#             name: rag-backend-service
+#             port:
+#               number: 8000

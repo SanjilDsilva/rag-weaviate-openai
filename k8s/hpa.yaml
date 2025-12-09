@@ -1,0 +1,85 @@
+# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+# Horizontal Pod Autoscaler (HPA)
+# 
+# Automatically scales the number of backend pods based on CPU and memory usage
+# Helps maintain performance during traffic spikes and reduces costs during low usage
+# 
+# Usage:
+#   kubectl apply -f hpa.yaml
+#   kubectl get hpa rag-backend-hpa
+#   kubectl describe hpa rag-backend-hpa
+# 
+# Prerequisites:
+#   - Metrics Server must be installed in cluster:
+#     kubectl apply -f https://github.com/kubernetes-sigs/metrics-server/releases/latest/download/components.yaml
+# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: rag-backend-hpa
+  labels:
+    app: rag-backend
+spec:
+  # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  # Target Deployment
+  # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: rag-backend
+  
+  # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  # Replica Limits
+  # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  minReplicas: 2    # Minimum for high availability
+  maxReplicas: 10   # Maximum to prevent cost overruns
+  
+  # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  # Scaling Metrics
+  # Scale up when CPU or memory exceeds thresholds
+  # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  metrics:
+  # CPU-based scaling
+  - type: Resource
+    resource:
+      name: cpu
+      target:
+        type: Utilization
+        averageUtilization: 70  # Scale up when CPU exceeds 70%
+  
+  # Memory-based scaling
+  - type: Resource
+    resource:
+      name: memory
+      target:
+        type: Utilization
+        averageUtilization: 80  # Scale up when memory exceeds 80%
+  
+  # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  # Scaling Behavior
+  # Control how fast to scale up/down
+  # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  behavior:
+    # Scale up quickly to handle traffic spikes
+    scaleUp:
+      stabilizationWindowSeconds: 60   # Wait 60s before scale up
+      policies:
+      - type: Percent
+        value: 100                      # Double replicas
+        periodSeconds: 60
+      - type: Pods
+        value: 2                        # Or add 2 pods
+        periodSeconds: 60
+      selectPolicy: Max                 # Use the more aggressive policy
+    
+    # Scale down slowly to avoid flapping
+    scaleDown:
+      stabilizationWindowSeconds: 300  # Wait 5min before scale down
+      policies:
+      - type: Percent
+        value: 50                       # Reduce by 50%
+        periodSeconds: 120
+      - type: Pods
+        value: 1                        # Or remove 1 pod
+        periodSeconds: 120
+      selectPolicy: Min                 # Use the more conservative policy

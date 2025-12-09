@@ -1,0 +1,161 @@
+version: "3.8"
+
+services:
+  # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  # Backend API Service
+  # FastAPI application with hybrid RAG support
+  # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: rag-backend
+    ports:
+      - "8000:8000"
+    
+    # Environment variables for hybrid configuration
+    # Load from .env file or override here
+    env_file:
+      - .env
+    environment:
+      # Backend Selection (weaviate or opensearch)
+      - VECTOR_BACKEND=${VECTOR_BACKEND:-weaviate}
+      - LLM_BACKEND=${LLM_BACKEND:-ollama}
+      
+      # Ollama Configuration (local)
+      - OLLAMA_URL=${OLLAMA_URL:-http://host.docker.internal:11434}
+      - OLLAMA_MODEL=${OLLAMA_MODEL:-llama3.1}
+      - OLLAMA_EMBED_MODEL=${OLLAMA_EMBED_MODEL:-nomic-embed-text}
+      
+      # Weaviate Configuration (local)
+      - WEAVIATE_URL=${WEAVIATE_URL:-http://weaviate:8080}
+      - WEAVIATE_GRPC_URL=${WEAVIATE_GRPC_URL:-http://weaviate:50051}
+      - WEAVIATE_API_KEY=${WEAVIATE_API_KEY:-}
+      
+      # AWS OpenSearch Configuration (cloud)
+      - AWS_REGION=${AWS_REGION:-us-east-1}
+      - AWS_OPENSEARCH_COLLECTION_ID=${AWS_OPENSEARCH_COLLECTION_ID:-}
+      - AWS_OPENSEARCH_INDEX_NAME=${AWS_OPENSEARCH_INDEX_NAME:-document-chunks}
+      - AWS_ACCESS_KEY_ID=${AWS_ACCESS_KEY_ID:-}
+      - AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY:-}
+      
+      # AWS Bedrock Configuration (cloud)
+      - AWS_API_URL=${AWS_API_URL:-}
+      - BEDROCK_MODEL_ID=${BEDROCK_MODEL_ID:-}
+      - BEDROCK_EMBED_MODEL_ID=${BEDROCK_EMBED_MODEL_ID:-}
+      
+      # Document Processing
+      - CHUNK_SIZE=${CHUNK_SIZE:-500}
+      - CHUNK_OVERLAP=${CHUNK_OVERLAP:-50}
+    
+    # Mount backend code for development (hot reload)
+    # Comment this out for production deployment
+    volumes:
+      - ./backend/app:/app/app
+    
+    # Wait for Weaviate to be ready
+    depends_on:
+      - weaviate
+    
+    # Health check for orchestration
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+    
+    networks:
+      - rag-network
+    
+    # Restart policy for reliability
+    restart: unless-stopped
+
+  # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  # Weaviate Vector Database (Local)
+  # Used when VECTOR_BACKEND=weaviate
+  # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  weaviate:
+    image: semitechnologies/weaviate:1.28.4
+    container_name: weaviate
+    
+    environment:
+      # Query configuration
+      - QUERY_DEFAULTS_LIMIT=20
+      - AUTHENTICATION_ANONYMOUS_ACCESS_ENABLED=true
+      - PERSISTENCE_DATA_PATH=/var/lib/weaviate
+      
+      # Disable built-in vectorizer (we provide embeddings)
+      - DEFAULT_VECTORIZER_MODULE=none
+      
+      # Enable gRPC for better performance
+      - ENABLE_GRPC=true
+      
+      # Resource limits
+      - GOGC=100
+      - GOMEMLIMIT=2GiB
+    
+    ports:
+      - "8080:8080"   # HTTP API
+      - "50051:50051" # gRPC
+    
+    # Persistent storage for vector data
+    volumes:
+      - weaviate_data:/var/lib/weaviate
+    
+    networks:
+      - rag-network
+    
+    restart: unless-stopped
+    
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:8080/v1/.well-known/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  # Ollama (Optional - for containerized LLM)
+  # Uncomment this service if you want Ollama in a container
+  # Otherwise, run Ollama natively on host (recommended for performance)
+  # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  # ollama:
+  #   image: ollama/ollama:latest
+  #   container_name: ollama
+  #   ports:
+  #     - "11434:11434"
+  #   volumes:
+  #     - ollama_data:/root/.ollama
+  #   networks:
+  #     - rag-network
+  #   restart: unless-stopped
+  #   
+  #   # GPU support (requires nvidia-docker)
+  #   # deploy:
+  #   #   resources:
+  #   #     reservations:
+  #   #       devices:
+  #   #         - driver: nvidia
+  #   #           count: 1
+  #   #           capabilities: [gpu]
+  #
+  # After starting, pull models:
+  # docker exec -it ollama ollama pull llama3.1
+  # docker exec -it ollama ollama pull nomic-embed-text
+
+# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+# Persistent Volumes
+# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+volumes:
+  weaviate_data:
+    driver: local
+  # ollama_data:
+  #   driver: local
+
+# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+# Network Configuration
+# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+networks:
+  rag-network:
+    driver: bridge

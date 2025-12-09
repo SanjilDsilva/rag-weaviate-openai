@@ -1,0 +1,11 @@
+{
+  "Description": "Encryption policy for rag-search",
+  "Rules": [
+    {
+      "ResourceType": "collection",
+      "Resource": [
+        "collection/rag-search"
+      ]
+    }
+  ]
+}

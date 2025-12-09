@@ -1,0 +1,26 @@
+{
+  "classes": [
+    {
+      "class": "Document",
+      "description": "A document chunk for RAG",
+      "vectorizer": "none",
+      "properties": [
+        {
+          "name": "content",
+          "dataType": ["text"],
+          "description": "The content of the document chunk"
+        },
+        {
+          "name": "metadata",
+          "dataType": ["text"],
+          "description": "Metadata about the document chunk"
+        },
+        {
+          "name": "source",
+          "dataType": ["text"],
+          "description": "Source file of the document"
+        }
+      ]
+    }
+  ]
+}
